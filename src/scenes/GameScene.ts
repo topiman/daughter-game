@@ -5,6 +5,7 @@
 import Phaser from 'phaser';
 import { CONFIG } from '../data/config';
 import { ITEMS, getRandomItem } from '../data/items';
+import type { ItemDef } from '../data/items';
 import { InventorySystem } from '../systems/InventorySystem';
 import { TimeSystem } from '../systems/TimeSystem';
 import { SurvivalSystem } from '../systems/SurvivalSystem';
@@ -13,8 +14,17 @@ const T = CONFIG.TILE_SIZE;
 const WORLD_W = CONFIG.WORLD_WIDTH_TILES;
 const WORLD_H = CONFIG.WORLD_HEIGHT_TILES;
 
-// 方块地图类型
-type TileType = null | 'grass_block' | 'dirt_block' | 'wood_block' | 'water_block';
+// 方块地图类型（所有可放置物品ID + water_block）
+type TileType = null | string;
+
+// 物品类型对应的边框颜色
+const ITEM_TYPE_BORDER_COLORS: Record<string, number> = {
+  block: 0x8B4513,     // 🟤 棕色
+  furniture: 0xFFD700,  // 🟡 黄色
+  food: 0x4CAF50,       // 🟢 绿色
+  special: 0x2196F3,    // 🔵 蓝色
+  weapon: 0x9E9E9E,     // 灰色
+};
 
 export class GameScene extends Phaser.Scene {
   // 核心系统
@@ -40,6 +50,9 @@ export class GameScene extends Phaser.Scene {
   messageText!: Phaser.GameObjects.Text;
   swordSwing!: Phaser.GameObjects.Image;
 
+  // 放置预览
+  previewRects: Phaser.GameObjects.Rectangle[] = [];
+
   // 背景
   clouds: Phaser.GameObjects.Image[] = [];
   bgGradient!: Phaser.GameObjects.Graphics;
@@ -61,6 +74,9 @@ export class GameScene extends Phaser.Scene {
   fallStartY: number = 0;
   wasFalling: boolean = false;
   messageTimer: number = 0;
+
+  // 床配对：存储 "tx,ty" -> "pairedTx,ty"
+  bedPairs: Map<string, string> = new Map();
 
   // 水方块位置（格子坐标）
   waterBlockTileX: number = Math.floor(WORLD_W / 2);
@@ -116,6 +132,13 @@ export class GameScene extends Phaser.Scene {
     // 挥剑特效
     this.swordSwing = this.add.image(0, 0, 'sword_swing').setVisible(false).setDepth(5);
 
+    // 放置预览矩形（最多2个，为床的2格宽准备）
+    for (let i = 0; i < 2; i++) {
+      const rect = this.add.rectangle(0, 0, T, T, 0x00ff00, 0.35)
+        .setDepth(5).setVisible(false).setStrokeStyle(2, 0x00ff00, 0.6);
+      this.previewRects.push(rect);
+    }
+
     // 碰撞
     this.physics.add.collider(this.player, this.blockGroup);
 
@@ -155,7 +178,6 @@ export class GameScene extends Phaser.Scene {
       this.showMessage('夜晚将至...小心变异人！');
     };
     this.timeSys.onDayStart = () => {
-      // 天亮后清除剩余变异人
       this.mutants.getChildren().forEach((m) => {
         (m as Phaser.GameObjects.Sprite).destroy();
       });
@@ -188,9 +210,7 @@ export class GameScene extends Phaser.Scene {
     );
 
     for (let x = 0; x < WORLD_W; x++) {
-      // 地面层：草方块
       this.setTile(x, CONFIG.GROUND_LEVEL, 'grass_block');
-      // 地下层：泥土
       for (let y = CONFIG.GROUND_LEVEL + 1; y < WORLD_H; y++) {
         this.setTile(x, y, 'dirt_block');
       }
@@ -198,18 +218,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   // 设置/放置一个方块
-  setTile(tx: number, ty: number, type: TileType) {
+  setTile(tx: number, ty: number, type: TileType, textureOverride?: string) {
     if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) return;
-    // 清除已有
     this.clearTile(tx, ty);
 
     if (type === null) return;
     this.tileMap[ty][tx] = type;
 
+    const texKey = textureOverride || type;
     const sprite = this.blockGroup.create(
       tx * T + T / 2,
       ty * T + T / 2,
-      type
+      texKey
     ) as Phaser.Physics.Arcade.Image;
     sprite.setImmovable(true);
     sprite.refreshBody();
@@ -233,13 +253,9 @@ export class GameScene extends Phaser.Scene {
   createUI() {
     const uiDepth = 20;
 
-    // 血条
     this.hpBar = this.add.graphics().setScrollFactor(0).setDepth(uiDepth);
-
-    // 饥饿条
     this.hungerBar = this.add.graphics().setScrollFactor(0).setDepth(uiDepth);
 
-    // 天数
     this.dayText = this.add.text(CONFIG.GAME_WIDTH - 180, 12, 'Day 1', {
       fontSize: '18px',
       fontFamily: 'monospace',
@@ -248,7 +264,6 @@ export class GameScene extends Phaser.Scene {
       strokeThickness: 3,
     }).setScrollFactor(0).setDepth(uiDepth);
 
-    // 时间
     this.timeText = this.add.text(CONFIG.GAME_WIDTH - 100, 12, '6:00 AM', {
       fontSize: '16px',
       fontFamily: 'monospace',
@@ -257,7 +272,6 @@ export class GameScene extends Phaser.Scene {
       strokeThickness: 3,
     }).setScrollFactor(0).setDepth(uiDepth);
 
-    // 消息提示
     this.messageText = this.add.text(CONFIG.GAME_WIDTH / 2, 80, '', {
       fontSize: '20px',
       fontFamily: 'monospace',
@@ -266,12 +280,11 @@ export class GameScene extends Phaser.Scene {
       strokeThickness: 4,
     }).setOrigin(0.5).setScrollFactor(0).setDepth(uiDepth).setAlpha(0);
 
-    // 物品栏UI
     this.inventoryUI = this.add.container(0, 0).setScrollFactor(0).setDepth(uiDepth);
     this.drawInventoryUI();
   }
 
-  // 绘制物品栏
+  // 绘制物品栏（v1.1：按物品类型显示边框颜色）
   drawInventoryUI() {
     this.inventoryUI.removeAll(true);
 
@@ -290,7 +303,16 @@ export class GameScene extends Phaser.Scene {
       const bg = this.add.graphics();
       bg.fillStyle(isSelected ? 0xFFD54F : 0x333333, isSelected ? 0.9 : 0.7);
       bg.fillRoundedRect(x, y, slotSize, slotSize, 4);
-      bg.lineStyle(2, isSelected ? 0xFFFFFF : 0x666666);
+
+      // 边框颜色：有物品时按类型着色，否则默认灰色
+      let borderColor = isSelected ? 0xFFFFFF : 0x666666;
+      if (slot.item) {
+        const typeBorder = ITEM_TYPE_BORDER_COLORS[slot.item.type];
+        if (typeBorder !== undefined) {
+          borderColor = typeBorder;
+        }
+      }
+      bg.lineStyle(isSelected ? 3 : 2, borderColor);
       bg.strokeRoundedRect(x, y, slotSize, slotSize, 4);
       this.inventoryUI.add(bg);
 
@@ -372,31 +394,126 @@ export class GameScene extends Phaser.Scene {
     this.messageTimer = 3000;
   }
 
-  // --- 方块放置 ---
+  // ========================================
+  // 放置校验（v1.1）
+  // ========================================
+
+  // 检查单个格子是否可以放置
+  canPlaceSingleTile(tx: number, ty: number): boolean {
+    // 边界检查
+    if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) return false;
+
+    // 不能重叠
+    if (this.tileMap[ty][tx] !== null) return false;
+
+    // 不能放在水方块位置
+    if (tx === this.waterBlockTileX && ty === this.waterBlockTileY) return false;
+
+    // 必须有支撑（下方有方块，或在世界底部）
+    if (ty + 1 < WORLD_H) {
+      const hasBlockBelow = this.tileMap[ty + 1][tx] !== null;
+      const hasWaterBelow = (tx === this.waterBlockTileX && ty + 1 === this.waterBlockTileY);
+      if (!hasBlockBelow && !hasWaterBelow) return false;
+    }
+
+    // 不能卡自己（玩家站立位和头顶位）
+    const playerTx = Math.floor(this.player.x / T);
+    const playerTy = Math.floor(this.player.y / T);
+    if (tx === playerTx && (ty === playerTy || ty === playerTy - 1)) return false;
+
+    return true;
+  }
+
+  // 检查物品是否可以放在指定位置（含范围检查和多格检查）
+  canPlace(tx: number, ty: number, item: ItemDef): boolean {
+    // 放置范围：玩家周围 4 格以内
+    const dist = Phaser.Math.Distance.Between(
+      this.player.x, this.player.y,
+      tx * T + T / 2, ty * T + T / 2
+    );
+    if (dist > T * 4) return false;
+
+    // 多格宽度检查（床占2格）
+    const width = item.tileWidth || 1;
+    for (let dx = 0; dx < width; dx++) {
+      if (!this.canPlaceSingleTile(tx + dx, ty)) return false;
+    }
+
+    return true;
+  }
+
+  // --- 方块放置（v1.1：增强校验 + 床2格宽）---
   placeBlock(pointer: Phaser.Input.Pointer) {
     const selected = this.inventory.getSelected();
-    if (!selected || selected.type !== 'block') return;
+    if (!selected || !selected.placeable) return;
+    // 食物不进入放置模式
+    if (selected.type === 'food') return;
 
     const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const tx = Math.floor(worldPoint.x / T);
     const ty = Math.floor(worldPoint.y / T);
 
-    // 不能放在有方块的地方
-    if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) return;
-    if (this.tileMap[ty][tx] !== null) return;
+    if (!this.canPlace(tx, ty, selected)) return;
 
-    // 不能放在玩家身上
-    const playerTx = Math.floor(this.player.x / T);
-    const playerTy = Math.floor(this.player.y / T);
-    if (tx === playerTx && (ty === playerTy || ty === playerTy - 1)) return;
+    const width = selected.tileWidth || 1;
 
-    // 放置
-    this.setTile(tx, ty, selected.id as TileType);
+    if (selected.id === 'bed') {
+      // 床特殊处理：左半+右半
+      this.setTile(tx, ty, 'bed', 'bed_left');
+      this.setTile(tx + 1, ty, 'bed', 'bed_right');
+      // 记录配对关系
+      const keyL = `${tx},${ty}`;
+      const keyR = `${tx + 1},${ty}`;
+      this.bedPairs.set(keyL, keyR);
+      this.bedPairs.set(keyR, keyL);
+    } else if (width === 1) {
+      this.setTile(tx, ty, selected.id as TileType);
+    }
+
     this.inventory.useSelected();
     this.drawInventoryUI();
   }
 
-  // --- 方块破坏 ---
+  // --- 放置预览更新（v1.1）---
+  updatePlacementPreview() {
+    const selected = this.inventory.getSelected();
+    const pointer = this.input.activePointer;
+
+    // 没有选中可放置物品，或选中食物时隐藏预览
+    if (!selected || !selected.placeable || selected.type === 'food') {
+      for (const rect of this.previewRects) rect.setVisible(false);
+      return;
+    }
+
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const tx = Math.floor(worldPoint.x / T);
+    const ty = Math.floor(worldPoint.y / T);
+
+    // 边界检查
+    if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) {
+      for (const rect of this.previewRects) rect.setVisible(false);
+      return;
+    }
+
+    const width = selected.tileWidth || 1;
+    const canPlaceHere = this.canPlace(tx, ty, selected);
+    const color = canPlaceHere ? 0x00ff00 : 0xff0000;
+
+    // 显示预览矩形
+    for (let i = 0; i < this.previewRects.length; i++) {
+      if (i < width) {
+        this.previewRects[i]
+          .setPosition((tx + i) * T + T / 2, ty * T + T / 2)
+          .setFillStyle(color, 0.35)
+          .setStrokeStyle(2, color, 0.6)
+          .setVisible(true);
+      } else {
+        this.previewRects[i].setVisible(false);
+      }
+    }
+  }
+
+  // --- 方块破坏（v1.1：水方块不可破坏）---
   tryBreakBlock(pointer: Phaser.Input.Pointer) {
     const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const tx = Math.floor(worldPoint.x / T);
@@ -405,11 +522,11 @@ export class GameScene extends Phaser.Scene {
     if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) return;
     if (this.tileMap[ty][tx] === null) return;
 
-    // 检查距离：玩家3格内才能破坏
+    // 检查距离：玩家4格内才能破坏
     const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, tx * T + T / 2, ty * T + T / 2);
     if (dist > T * 4) return;
 
-    // 不能破坏水方块
+    // 水方块不可破坏
     if (tx === this.waterBlockTileX && ty === this.waterBlockTileY) return;
 
     this.breakTarget = { tx, ty };
@@ -423,7 +540,6 @@ export class GameScene extends Phaser.Scene {
     if (now - this.lastAttackTime < CONFIG.SWORD.COOLDOWN) return;
     this.lastAttackTime = now;
 
-    // 挥剑动画
     this.swordSwing.setVisible(true);
     this.swordSwing.setPosition(
       this.player.x + this.facing * 28,
@@ -432,7 +548,6 @@ export class GameScene extends Phaser.Scene {
     this.swordSwing.setFlipX(this.facing < 0);
     this.time.delayedCall(200, () => this.swordSwing.setVisible(false));
 
-    // 检测命中变异人
     const attackX = this.player.x + this.facing * (CONFIG.SWORD.RANGE / 2);
     const attackY = this.player.y;
 
@@ -443,12 +558,10 @@ export class GameScene extends Phaser.Scene {
         const mData = (mutant as any)._data;
         mData.hp -= CONFIG.SWORD.DAMAGE;
 
-        // 击退效果
         const body = mutant.body as Phaser.Physics.Arcade.Body;
         body.setVelocityX(this.facing * 200);
         body.setVelocityY(-100);
 
-        // 闪红
         mutant.setTint(0xFF0000);
         this.time.delayedCall(150, () => mutant.clearTint());
 
@@ -480,14 +593,12 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 抽取物品
     const item = getRandomItem();
     const added = this.inventory.addItem(item);
     if (added) {
       this.showMessage(`获得了 ${item.name}！`);
       this.waterBlockCooldown = now + CONFIG.WATER_BLOCK.COOLDOWN;
 
-      // 水方块闪光效果
       this.tweens.add({
         targets: this.waterBlockSprite,
         scaleX: 1.2,
@@ -501,7 +612,7 @@ export class GameScene extends Phaser.Scene {
     this.drawInventoryUI();
   }
 
-  // --- 吃食物 ---
+  // --- 吃食物（v1.1：按E直接消耗）---
   useFood() {
     const selected = this.inventory.getSelected();
     if (!selected || selected.type !== 'food') return;
@@ -525,13 +636,11 @@ export class GameScene extends Phaser.Scene {
     if (this.mutantsSpawnedThisNight >= CONFIG.MUTANT.MAX_PER_NIGHT) return;
     if (this.mutants.getLength() >= CONFIG.MUTANT.MAX_PER_NIGHT) return;
 
-    // 在玩家10-20格外生成
     const side = Math.random() > 0.5 ? 1 : -1;
     const dist = CONFIG.MUTANT.SPAWN_MIN_DIST + Math.random() * (CONFIG.MUTANT.SPAWN_MAX_DIST - CONFIG.MUTANT.SPAWN_MIN_DIST);
     const spawnX = this.player.x + side * dist * T;
     const spawnY = (CONFIG.GROUND_LEVEL - 2) * T;
 
-    // 边界检查
     if (spawnX < T || spawnX > (WORLD_W - 1) * T) return;
 
     const mutant = this.physics.add.sprite(spawnX, spawnY, 'mutant_walk1');
@@ -561,12 +670,10 @@ export class GameScene extends Phaser.Scene {
       const body = mutant.body as Phaser.Physics.Arcade.Body;
       const mData = (mutant as any)._data;
 
-      // 朝玩家移动
       const dx = this.player.x - mutant.x;
       body.setVelocityX(dx > 0 ? mutantSpeed : -mutantSpeed);
       mutant.setFlipX(dx < 0);
 
-      // 走路动画
       mData.walkTimer += delta;
       if (mData.walkTimer > 300) {
         mData.walkTimer = 0;
@@ -574,13 +681,11 @@ export class GameScene extends Phaser.Scene {
         mutant.setTexture(mData.walkFrame === 0 ? 'mutant_walk1' : 'mutant_walk2');
       }
 
-      // 攻击玩家
       const dist = Phaser.Math.Distance.Between(mutant.x, mutant.y, this.player.x, this.player.y);
       if (dist < T * 1.5 && now - mData.lastAttackTime > CONFIG.MUTANT.ATTACK_COOLDOWN) {
         mData.lastAttackTime = now;
         const died = this.survival.takeDamage(CONFIG.MUTANT.DAMAGE);
 
-        // 玩家闪红 + 击退
         this.player.setTint(0xFF0000);
         this.time.delayedCall(200, () => this.player.clearTint());
         const knockDir = this.player.x > mutant.x ? 1 : -1;
@@ -630,20 +735,17 @@ export class GameScene extends Phaser.Scene {
 
   // --- 更新UI ---
   updateUI() {
-    // 血条
     this.hpBar.clear();
     this.hpBar.fillStyle(0x333333, 0.8);
     this.hpBar.fillRoundedRect(12, 12, 154, 20, 4);
     this.hpBar.fillStyle(0xEF5350);
     const hpWidth = (this.survival.hp / CONFIG.PLAYER.MAX_HP) * 150;
     this.hpBar.fillRoundedRect(14, 14, hpWidth, 16, 3);
-    // 心形图标用文字代替
     if (!this.hpBar.getData('label')) {
       const label = this.add.text(16, 14, '❤️', { fontSize: '14px' }).setScrollFactor(0).setDepth(21);
       this.hpBar.setData('label', label);
     }
 
-    // 饥饿条
     this.hungerBar.clear();
     this.hungerBar.fillStyle(0x333333, 0.8);
     this.hungerBar.fillRoundedRect(180, 12, 154, 20, 4);
@@ -655,7 +757,6 @@ export class GameScene extends Phaser.Scene {
       this.hungerBar.setData('label', label);
     }
 
-    // 天数和时间
     this.dayText.setText(`Day ${this.timeSys.dayCount}`);
     this.timeText.setText(this.timeSys.getTimeString());
   }
@@ -702,9 +803,9 @@ export class GameScene extends Phaser.Scene {
     // 坠落伤害
     this.checkFallDamage();
 
-    // --- 交互 ---
+    // --- 交互（E键）---
     if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) {
-      // 先检测水方块，再检测食物
+      // 先检测水方块距离
       const dist = Phaser.Math.Distance.Between(
         this.player.x, this.player.y,
         this.waterBlockTileX * T + T / 2,
@@ -713,7 +814,7 @@ export class GameScene extends Phaser.Scene {
       if (dist < CONFIG.WATER_BLOCK.INTERACT_RANGE + T) {
         this.interactWaterBlock();
       } else {
-        // 如果手持食物，按E也可以吃
+        // 手持食物按E直接吃掉（v1.1）
         this.useFood();
       }
     }
@@ -721,17 +822,21 @@ export class GameScene extends Phaser.Scene {
     // --- 攻击 ---
     const leftDown = this.input.activePointer.isDown && this.input.activePointer.leftButtonDown();
     if (Phaser.Input.Keyboard.JustDown(this.keys.attack) || (leftDown && !this.isBreaking)) {
-      // 检查是否对准方块（长按左键破坏）
       if (leftDown) {
         const pointer = this.input.activePointer;
         const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
         const tx = Math.floor(worldPoint.x / T);
         const ty = Math.floor(worldPoint.y / T);
-        if (tx >= 0 && tx < WORLD_W && ty >= 0 && ty < WORLD_H && this.tileMap[ty][tx] !== null) {
+
+        // 水方块不可破坏（v1.1）
+        const isWaterBlock = (tx === this.waterBlockTileX && ty === this.waterBlockTileY);
+
+        if (tx >= 0 && tx < WORLD_W && ty >= 0 && ty < WORLD_H
+            && this.tileMap[ty][tx] !== null && !isWaterBlock) {
           if (!this.isBreaking) {
             this.tryBreakBlock(pointer);
           }
-        } else {
+        } else if (!isWaterBlock) {
           this.doAttack();
         }
       } else {
@@ -745,6 +850,27 @@ export class GameScene extends Phaser.Scene {
       if (elapsed >= CONFIG.BLOCK.BREAK_TIME && this.breakTarget) {
         const { tx, ty } = this.breakTarget;
         const tileType = this.tileMap[ty][tx];
+
+        // 双重检查水方块不可破坏
+        if (tx === this.waterBlockTileX && ty === this.waterBlockTileY) {
+          this.isBreaking = false;
+          this.breakTarget = null;
+          return;
+        }
+
+        // 如果是床，清除配对的另一半
+        const key = `${tx},${ty}`;
+        const pairedKey = this.bedPairs.get(key);
+        if (pairedKey) {
+          const [px, py] = pairedKey.split(',').map(Number);
+          // 清除配对的那一半
+          this.clearTile(px, py);
+          // 清除配对记录
+          this.bedPairs.delete(key);
+          this.bedPairs.delete(pairedKey);
+        }
+
+        // 回收物品（床只回收一个，不管破坏哪半）
         if (tileType && ITEMS[tileType]) {
           this.inventory.addItem(ITEMS[tileType]);
           this.drawInventoryUI();
@@ -760,6 +886,9 @@ export class GameScene extends Phaser.Scene {
       this.breakTarget = null;
     }
 
+    // --- 放置预览（v1.1）---
+    this.updatePlacementPreview();
+
     // --- 时间系统 ---
     this.timeSys.update(delta);
     this.nightOverlay.setAlpha(this.timeSys.getNightAlpha());
@@ -767,7 +896,7 @@ export class GameScene extends Phaser.Scene {
     // --- 变异人生成（夜间） ---
     if (this.timeSys.isNight) {
       const now = this.time.now;
-      if (now - this.lastMutantSpawnTime > 15000) { // 每15秒尝试生成
+      if (now - this.lastMutantSpawnTime > 15000) {
         this.lastMutantSpawnTime = now;
         this.spawnMutant();
       }

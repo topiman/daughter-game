@@ -250,6 +250,132 @@ function drawCake(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(20, 18, 4, 2);
 }
 
+// --- 家具：床（左半）---
+function drawBedLeft(ctx: CanvasRenderingContext2D) {
+  // 床架
+  ctx.fillStyle = '#8D6E63';
+  ctx.fillRect(0, 18, T, 14);
+  // 床垫
+  ctx.fillStyle = '#EF9A9A';
+  ctx.fillRect(2, 10, T - 2, 10);
+  // 枕头
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(4, 6, 12, 8);
+  ctx.fillStyle = '#E0E0E0';
+  ctx.fillRect(5, 7, 10, 6);
+  // 床头板
+  ctx.fillStyle = '#6D4C41';
+  ctx.fillRect(0, 2, 4, 28);
+  // 床腿
+  ctx.fillStyle = '#5D4037';
+  ctx.fillRect(0, 28, 4, 4);
+}
+
+// --- 家具：床（右半）---
+function drawBedRight(ctx: CanvasRenderingContext2D) {
+  // 床架
+  ctx.fillStyle = '#8D6E63';
+  ctx.fillRect(0, 18, T, 14);
+  // 床垫
+  ctx.fillStyle = '#EF9A9A';
+  ctx.fillRect(0, 10, T - 2, 10);
+  // 被子
+  ctx.fillStyle = '#E57373';
+  ctx.fillRect(2, 8, T - 6, 12);
+  ctx.fillStyle = '#EF5350';
+  ctx.fillRect(4, 10, T - 10, 8);
+  // 床尾板
+  ctx.fillStyle = '#6D4C41';
+  ctx.fillRect(T - 4, 6, 4, 24);
+  // 床腿
+  ctx.fillStyle = '#5D4037';
+  ctx.fillRect(T - 4, 28, 4, 4);
+}
+
+// --- 家具：床（物品图标）---
+function drawBed(ctx: CanvasRenderingContext2D) {
+  // 缩略版的床
+  ctx.fillStyle = '#8D6E63';
+  ctx.fillRect(2, 18, 28, 10);
+  ctx.fillStyle = '#EF9A9A';
+  ctx.fillRect(4, 12, 24, 8);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(5, 8, 8, 6);
+  ctx.fillStyle = '#E57373';
+  ctx.fillRect(16, 10, 10, 8);
+  ctx.fillStyle = '#6D4C41';
+  ctx.fillRect(2, 6, 3, 22);
+  ctx.fillRect(27, 10, 3, 18);
+}
+
+// --- 家具：沙发 ---
+function drawSofa(ctx: CanvasRenderingContext2D) {
+  // 坐垫
+  ctx.fillStyle = '#7E57C2';
+  ctx.fillRect(4, 12, 24, 12);
+  // 靠背
+  ctx.fillStyle = '#5E35B1';
+  ctx.fillRect(2, 4, 28, 12);
+  // 扶手
+  ctx.fillStyle = '#4527A0';
+  ctx.fillRect(0, 6, 6, 18);
+  ctx.fillRect(26, 6, 6, 18);
+  // 坐垫纹理
+  ctx.fillStyle = '#9575CD';
+  ctx.fillRect(10, 14, 12, 4);
+  // 腿
+  ctx.fillStyle = '#5D4037';
+  ctx.fillRect(4, 24, 4, 8);
+  ctx.fillRect(24, 24, 4, 8);
+}
+
+// --- 家具：路灯 ---
+function drawLamp(ctx: CanvasRenderingContext2D) {
+  // 灯柱
+  ctx.fillStyle = '#78909C';
+  ctx.fillRect(14, 8, 4, 22);
+  // 灯头
+  ctx.fillStyle = '#FFD54F';
+  ctx.fillRect(8, 2, 16, 8);
+  ctx.fillStyle = '#FFF9C4';
+  ctx.fillRect(10, 3, 12, 5);
+  // 灯光效果
+  ctx.fillStyle = 'rgba(255, 235, 59, 0.3)';
+  ctx.fillRect(6, 0, 20, 10);
+  // 底座
+  ctx.fillStyle = '#546E7A';
+  ctx.fillRect(10, 28, 12, 4);
+}
+
+// --- 特殊：小狗 ---
+function drawDog(ctx: CanvasRenderingContext2D) {
+  // 身体
+  ctx.fillStyle = '#D4A574';
+  ctx.fillRect(6, 14, 18, 10);
+  // 头
+  ctx.fillStyle = '#C49464';
+  ctx.fillRect(18, 6, 12, 12);
+  // 耳朵
+  ctx.fillStyle = '#A0724A';
+  ctx.fillRect(20, 2, 4, 6);
+  ctx.fillRect(26, 2, 4, 6);
+  // 眼睛
+  ctx.fillStyle = '#212121';
+  ctx.fillRect(22, 9, 3, 3);
+  ctx.fillRect(27, 9, 3, 3);
+  // 鼻子
+  ctx.fillStyle = '#5D4037';
+  ctx.fillRect(28, 13, 3, 2);
+  // 腿
+  ctx.fillStyle = '#B8845A';
+  ctx.fillRect(8, 24, 4, 6);
+  ctx.fillRect(18, 24, 4, 6);
+  // 尾巴
+  ctx.fillStyle = '#D4A574';
+  ctx.fillRect(2, 12, 6, 4);
+  ctx.fillRect(0, 10, 4, 4);
+}
+
 // --- 云朵 ---
 function drawCloud(ctx: CanvasRenderingContext2D) {
   ctx.fillStyle = '#FFFFFF';
@@ -281,6 +407,12 @@ export function generateTextures(scene: Phaser.Scene): void {
     ['noodle', drawNoodle, T, T],
     ['icecream', drawIcecream, T, T],
     ['cake', drawCake, T, T],
+    ['bed', drawBed, T, T],
+    ['bed_left', drawBedLeft, T, T],
+    ['bed_right', drawBedRight, T, T],
+    ['sofa', drawSofa, T, T],
+    ['lamp', drawLamp, T, T],
+    ['dog', drawDog, T, T],
     ['cloud', drawCloud, 64, 32],
   ];
 
